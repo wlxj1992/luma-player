@@ -1,0 +1,14 @@
+/target/
+/stream/target/
+/dist/
+*.pdb
+*.exe
+*.dll
+*.zip
+*.7z
+*.log
+.vscode/
+.idea/
+Thumbs.db
+*.tmp
+.env

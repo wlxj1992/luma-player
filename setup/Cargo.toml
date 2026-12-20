@@ -1,0 +1,26 @@
+[package]
+name = "luma-setup"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "Optional first-run download of the pinned Windows decoder for Luma"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[dependencies]
+sevenz-rust2 = { version = "=0.28.0", default-features = false }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.release.package.lzma-rust2]
+opt-level = 3
