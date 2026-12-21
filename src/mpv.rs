@@ -103,6 +103,7 @@ api! {
 #[derive(Debug)]
 pub enum Event {
     Loaded(i64),
+    Playing(i64),
     Ended(i64, i32),
     Shutdown,
 }
@@ -330,6 +331,7 @@ impl Mpv {
                     events.push(Event::Ended(end.id, end.reason));
                 }
                 8 => events.push(Event::Loaded(self.started.get())),
+                21 => events.push(Event::Playing(self.started.get())),
                 _ => {}
             }
         }

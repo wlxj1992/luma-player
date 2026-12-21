@@ -109,9 +109,16 @@ impl Bridge {
     pub fn progress(&self) -> Result<Value> {
         let stats = self.torrent.stats();
         ensure!(stats.error.is_none(), "transfer error");
-        let (speed, peers) = stats
+        let (speed, peers, seeds, fetched) = stats
             .live
-            .map(|v| (v.download_speed.as_bytes(), v.snapshot.peer_stats.live))
+            .map(|v| {
+                (
+                    v.download_speed.as_bytes(),
+                    v.snapshot.peer_stats.live,
+                    v.snapshot.peer_stats.live_seeders,
+                    v.snapshot.fetched_bytes,
+                )
+            })
             .unwrap_or_default();
         let item = self.videos.get(self.active.load(Ordering::Relaxed));
         let total = item.map_or(0, |i| i.size);
@@ -119,11 +126,15 @@ impl Bridge {
             .and_then(|i| stats.file_progress.get(i.index))
             .copied()
             .unwrap_or(0);
-        Ok(json!({"state":"progress", "bytes":bytes, "total":total, "peers":peers, "speed":speed}))
+        Ok(
+            json!({"state":"progress", "bytes":bytes, "total":total, "peers":peers, "seeds":seeds, "speed":speed, "fetched":fetched}),
+        )
     }
 
     pub async fn serve(self: Arc<Self>, listener: TcpListener) -> Result<()> {
-        let limit = Arc::new(Semaphore::new(12));
+        // Each open stream uses a blocking permit. Leave two of the default
+        // eight available for incoming pieces even during repeated seeks.
+        let limit = Arc::new(Semaphore::new(6));
         loop {
             let (socket, _) = listener.accept().await?;
             let Ok(permit) = limit.clone().try_acquire_owned() else {

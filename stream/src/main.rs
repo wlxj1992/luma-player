@@ -2,12 +2,15 @@
 //! working directory and consumes the JSON-lines status channel on stdout.
 mod bridge;
 mod cache;
+mod discovery;
 mod link;
 #[cfg(test)]
 mod loopback;
+mod routes;
 
 use bridge::Bridge;
 use cache::CacheIn;
+use discovery::{Phase, observe};
 use librqbit::{
     AddTorrent, AddTorrentOptions, DhtSessionConfig, ManagedTorrent, Session, SessionOptions,
     storage::StorageFactoryExt,
@@ -20,9 +23,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+#[cfg(test)]
+use tokio::time::timeout;
 use tokio::{
     sync::oneshot,
-    time::{interval, timeout},
+    time::{Instant, interval},
 };
 
 type Outcome = Result<(), &'static str>;
@@ -90,7 +95,13 @@ fn options(dir: &Path) -> AddTorrentOptions {
         only_files: Some(Vec::new()),
         storage_factory: Some(CacheIn(dir.to_owned()).boxed()),
         output_folder: Some(dir.to_string_lossy().into_owned()),
-        peer_limit: Some(80),
+        peer_limit: Some(110),
+        peer_opts: Some(librqbit::PeerConnectionOptions {
+            connect_timeout: Some(Duration::from_secs(6)),
+            read_write_timeout: Some(Duration::from_secs(25)),
+            max_request_window: Some(24),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -111,7 +122,24 @@ async fn add(
 }
 
 async fn run(link: Link) -> Outcome {
-    emit(json!({"state":"loading","message":"正在查找节点并获取视频列表…"}))?;
+    let started = Instant::now();
+    // Direct mode is never derived from untrusted magnet parameters.
+    let direct = std::env::args_os().nth(1).is_some_and(|v| v == "--direct");
+    let device = if direct {
+        Some(
+            routes::physical_interface()
+                .ok_or("找不到联网的 Wi-Fi 或有线网卡，请取消直连后重试。")?,
+        )
+    } else {
+        None
+    };
+    emit(
+        json!({"state":"loading","stage":"init","message":"正在解析 DHT 入口","elapsed":0,"dht":0,"attempts":0,"connected":0}),
+    )?;
+    let seeds = routes::bootstrap(direct).await;
+    if seeds.is_empty() {
+        return Err("DHT 入口解析失败，请检查 DNS 或切换网络后重试。");
+    }
     let dir = std::env::current_dir().map_err(|_| CACHE)?;
     let mut ranges = tempfile::NamedTempFile::new_in(&dir).map_err(|_| CACHE)?;
     ranges
@@ -119,28 +147,42 @@ async fn run(link: Link) -> Outcome {
         .map_err(|_| CACHE)?;
     let blocklist_url = url::Url::from_file_path(ranges.path()).map_err(|_| CACHE)?;
     let opts = SessionOptions {
+        bind_device_name: device.map(|n| n.to_string()),
+        ipv4_only: direct,
         dht: Some(DhtSessionConfig {
+            bootstrap_addrs: Some(seeds),
             persistence: None,
             ..Default::default()
         }),
         persistence: None,
         fastresume: false,
-        listen: None,
+        listen: Some(librqbit::ListenerOptions {
+            mode: librqbit::ListenerMode::UtpOnly,
+            ipv4_only: direct,
+            enable_upnp_port_forwarding: false,
+            ..Default::default()
+        }),
         disable_local_service_discovery: true,
         disable_upload: true,
         blocklist_url: Some(blocklist_url.to_string()),
         ..Default::default()
     };
-    let session = Session::new_with_opts(dir.clone(), opts)
-        .await
-        .map_err(|_| NETWORK)?;
+    let (session, link) = observe(started, Phase::Init, async {
+        let (session, uri) = tokio::join!(
+            Session::new_with_opts(dir.clone(), opts),
+            link.resolve(direct)
+        );
+        Ok((session?, uri))
+    })
+    .await?;
     drop(ranges);
-    let link = link.resolve().await;
-    let handle = timeout(Duration::from_secs(150), add(&session, link, options(&dir)))
-        .await
-        .map_err(|_| "暂时没有节点提供视频列表，请更换片源或稍后重试。")?
-        .map_err(|_| NETWORK)?;
-    let (listener, bridge) = Bridge::bind(session, handle)
+    // Only trackers that survived filtering and DNS resolution are usable.
+    let phase = Phase::Discover {
+        session: &session,
+        has_tracker: link.contains("&tr="),
+    };
+    let handle = observe(started, phase, add(&session, link, options(&dir))).await?;
+    let (listener, bridge) = Bridge::bind(session.clone(), handle)
         .await
         .map_err(|_| "无法开始播放，请确认资源中含有支持的视频。")?;
     emit(bridge.ready())?;
@@ -150,7 +192,11 @@ async fn run(link: Link) -> Outcome {
     loop {
         tokio::select! {
             _ = &mut serve => return Err(NETWORK),
-            _ = status.tick() => emit(bridge.progress().map_err(|_| CACHE)?)?,
+            _ = status.tick() => {
+                let mut progress = bridge.progress().map_err(|_| CACHE)?;
+                progress["dht"] = discovery::routes(&session).into();
+                emit(progress)?;
+            }
         }
     }
 }

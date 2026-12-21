@@ -61,7 +61,7 @@ impl Link {
         })
     }
 
-    pub async fn resolve(self) -> String {
+    pub async fn resolve(self, direct: bool) -> String {
         let mut link = format!("magnet:?xt=urn:btih:{:?}", self.hash);
         let mut tasks = JoinSet::new();
         for (host, port) in self.trackers {
@@ -69,6 +69,7 @@ impl Link {
                 lookup_host((host, port)).await.ok()?.find_map(|addr| {
                     if let std::net::SocketAddr::V4(v4) = addr
                         && public(*v4.ip())
+                        && (!direct || v4.ip().octets()[0] != 28)
                     {
                         Some(v4)
                     } else {
@@ -128,7 +129,7 @@ fn tracker(s: &str) -> Option<(String, u16)> {
     Some((host, port))
 }
 
-fn public(ip: Ipv4Addr) -> bool {
+pub(crate) fn public(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     !ip.is_private()
         && !ip.is_loopback()
@@ -152,7 +153,9 @@ mod tests {
             "{clean}&xt=urn:btmh:1220{}&so=1-5000000000&tr=http://example.org&tr=udp://127.0.0.1:8&ws=http://localhost&x.pe=127.0.0.1:80",
             "a".repeat(64)
         );
-        assert_eq!(Link::parse(&mixed).unwrap().resolve().await, clean);
+        assert_eq!(Link::parse(&mixed).unwrap().resolve(false).await, clean);
+        let fake = format!("{clean}&tr=udp://28.0.0.5:6881");
+        assert_eq!(Link::parse(&fake).unwrap().resolve(true).await, clean);
         assert!(Link::parse("magnet:?xt=urn:btih:abcdefghijklmnopqrstuvwx234567ab").is_ok());
         assert!(Link::parse("https://example.org").is_err());
         assert!(Link::parse("magnet:?xt=urn:btih:bad").is_err());

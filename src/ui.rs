@@ -31,6 +31,9 @@ pub enum Action {
     Exit,
     Cancel,
     Start,
+    Retry,
+    Configure,
+    Direct,
     Edit,
     Pick(usize),
 }
@@ -125,7 +128,7 @@ impl App {
                 return a;
             }
         }
-        if self.dialog != Dialog::None {
+        if self.dialog != Dialog::None || self.transfer_card() {
             return Action::None;
         }
         if self.active {
@@ -155,7 +158,8 @@ impl App {
         self.h = h as f32 / s;
         let px = |d: f32| (d * s).round() as i32;
         let (top, bar) = (px(TOP_HEIGHT), px(BAR_HEIGHT));
-        let show = self.active && self.bars;
+        let connecting = self.transfer_card();
+        let show = self.active && self.bars && !connecting;
         let sw = px(self.side_w());
         let (cw, ch) = (px(CW), px(CH));
         let (cx, cy) = ((w - cw) / 2, (h - ch) / 2);
@@ -165,11 +169,17 @@ impl App {
             .min(self.w));
         // Child HWNDs are siblings of the native video output. Avoid changing
         // video dimensions when controls appear or disappear.
-        self.surface.set(self.active, (0, 0, w, h));
+        self.surface.set(self.active && !connecting, (0, 0, w, h));
         self.panes[TOP as usize].set(show, (0, 0, w, top));
         self.panes[BAR as usize].set(show, (0, h - bar, w, bar));
-        self.panes[SIDE as usize].set(show && self.queue, (w - sw, top, sw, h - bar - top));
-        self.panes[CARD as usize].set(self.dialog != Dialog::None, (cx, cy, cw, ch));
+        self.panes[SIDE as usize].set(
+            (show || connecting) && self.queue,
+            (w - sw, top, sw, h - bar - top),
+        );
+        self.panes[CARD as usize].set(
+            self.dialog != Dialog::None || (connecting && !self.queue),
+            (cx, cy, cw, ch),
+        );
         self.panes[NOTE as usize].set(
             self.dialog == Dialog::None && !now.is_empty(),
             ((w - nw) / 2, px(self.h * 0.215), nw, px(42.)),
@@ -184,9 +194,10 @@ impl App {
             return;
         }
         self.windows();
+        let connecting = self.transfer_card();
         self.hits.clear();
         for idx in 0..self.panes.len() {
-            if (idx == 0 && self.active) || (idx != 0 && !self.panes[idx].shown) {
+            if (idx == 0 && self.active && !connecting) || (idx != 0 && !self.panes[idx].shown) {
                 continue;
             }
             let hwnd = self.panes[idx].hwnd;
@@ -212,6 +223,12 @@ impl App {
                 oy: self.panes[idx].bounds.1 as f32 / self.scale,
             };
             match idx as i32 {
+                0 if connecting => {
+                    c.background(w, h, 0.28);
+                    c.icon("play", 24., 17., 22., BLUE);
+                    c.text("Luma", 54., 7., 120., 40., 19., true, 0, INK);
+                    ui.frame(w, self.full || self.zoom, true);
+                }
                 0 => {
                     c.background(w, h, (self.born.elapsed().as_secs_f32() / 19.).fract());
                     let x = (w * 0.105).max(46.);
@@ -502,6 +519,120 @@ impl App {
                         );
                     }
                 }
+                CARD if self.dialog == Dialog::None && connecting => {
+                    let t = self.transfer.as_ref().unwrap();
+                    ui.hits.retain(|(action, ..)| {
+                        matches!(action, Action::Exit | Action::Min | Action::Max)
+                    });
+                    c.clear(0xfffbfdff);
+                    c.rect(
+                        0.,
+                        0.,
+                        w,
+                        3.,
+                        0.,
+                        if t.failed() { 0xffca7956 } else { BLUE },
+                    );
+                    c.rect(24., 23., 41., 41., 12., 0xffe0f5f4);
+                    c.icon("magnet", 34., 33., 21., BLUE);
+                    c.text(&t.title, 78., 16., w - 142., 36., 19., true, 0, INK);
+                    if self.items.len() > 1 {
+                        if ui.region(Action::Queue, w - 177., 16., 117., 40.) {
+                            c.rect(w - 177., 16., 117., 40., 9., 0xffe6f4f7);
+                        }
+                        c.text(
+                            &format!("选集  {} / {}", self.index + 1, self.items.len()),
+                            w - 177.,
+                            16.,
+                            117.,
+                            40.,
+                            14.,
+                            true,
+                            1,
+                            BLUE,
+                        );
+                    }
+                    c.text(
+                        &format!(
+                            "{}    ·    已用 {} 秒{}",
+                            t.route(),
+                            t.elapsed,
+                            if t.failed() && (t.listed || t.dht > 0 || t.attempts > 0) {
+                                "    ·    断开前数据"
+                            } else {
+                                ""
+                            }
+                        ),
+                        78.,
+                        46.,
+                        w - 112.,
+                        25.,
+                        12.,
+                        false,
+                        0,
+                        SUB,
+                    );
+                    if ui.region(Action::Home, w - 53., 10., 44., 46.) {
+                        c.rect(w - 49., 16., 34., 34., 8., 0x0d123047);
+                    }
+                    c.icon("x", w - 41., 24., 18., INK);
+                    let stats = if t.listed {
+                        [
+                            ("DHT 节点", t.dht.to_string()),
+                            ("传输节点", t.peers.to_string()),
+                            ("速度 · MiB/s", format!("{:.2}", t.rate)),
+                        ]
+                    } else {
+                        [
+                            ("DHT 节点", t.dht.to_string()),
+                            ("连接尝试", t.attempts.to_string()),
+                            ("累计连通", t.connections.to_string()),
+                        ]
+                    };
+                    c.rect(24., 85., w - 48., 80., 12., 0xffedf5f8);
+                    for (i, (label, v)) in stats.iter().enumerate() {
+                        let col = (w - 48.) / 3.;
+                        let x = 24. + i as f32 * col;
+                        if i > 0 {
+                            c.rect(x, 104., 1., 42., 0., 0xffd0e1e8);
+                        }
+                        c.text(v, x, 91., col, 37., 22., true, 1, BLUE);
+                        c.text(label, x, 127., col, 25., 13., false, 1, SUB);
+                    }
+                    let info = if t.failed() {
+                        t.reason.clone()
+                    } else if t.listed {
+                        t.buffering_info()
+                    } else if t.connections > 0 {
+                        "已建立网络连接，正在向资源节点请求文件列表。".into()
+                    } else if t.attempts > 0 {
+                        "正在尝试通过 TCP 或 µTP 连接资源节点。".into()
+                    } else if t.dht == 0 && t.elapsed >= 8 && !t.direct {
+                        "暂无 DHT 响应。可在「连接选项」中尝试本次直连。".into()
+                    } else if t.dht == 0 {
+                        "正在连接分布式网络，查找可提供视频的节点。".into()
+                    } else {
+                        "DHT 已连接，正在查找提供这个资源的节点。".into()
+                    };
+                    c.text(
+                        &info,
+                        25.,
+                        173.,
+                        w - 50.,
+                        40.,
+                        14.,
+                        false,
+                        0,
+                        if t.failed() { 0xffab4a2b } else { SUB },
+                    );
+                    if ui.region(Action::Configure, 18., 224., 110., 54.) {
+                        c.rect(18., 229., 106., 44., 10., 0xffe6f4f7);
+                    }
+                    c.text("连接选项", 26., 230., 76., 42., 14., true, 0, BLUE);
+                    c.icon("chevron-right", 92., 243., 16., BLUE);
+                    ui.pill(Action::Home, "", "取消", w - 252., 230., 100., 42., false);
+                    ui.pill(Action::Retry, "", "重试", w - 142., 230., 117., 42., true);
+                }
                 CARD => {
                     ui.hits.retain(|(action, ..)| {
                         matches!(action, Action::Exit | Action::Min | Action::Max)
@@ -540,19 +671,38 @@ impl App {
                         c.rect(24., 93., w - 48., 43., 8., 0xffb7cfdc);
                         c.rect(25., 94., w - 50., 41., 7., 0xffffffff);
                         ui.region(Action::Edit, 25., 94., w - 50., 41.);
+                        let on = self.direct_choice;
+                        let hovered = ui.region(Action::Direct, 24., 141., w - 48., 38.);
+                        c.rect(
+                            26.,
+                            153.,
+                            17.,
+                            17.,
+                            4.,
+                            if on || hovered { BLUE } else { 0xff7894a8 },
+                        );
+                        if on {
+                            c.icon("check", 27., 154., 15., WHITE);
+                        } else {
+                            c.rect(27., 154., 15., 15., 3., WHITE);
+                        }
                         c.text(
-                            "请仅播放有权使用的内容。连接其他节点时，对方可以看到你的 IP。",
-                            25.,
-                            149.,
-                            w - 50.,
-                            28.,
-                            13.,
-                            false,
+                            "仅本次磁力播放直连（Wi-Fi 或有线网络）",
+                            53.,
+                            144.,
+                            w - 80.,
+                            34.,
+                            14.,
+                            true,
                             0,
-                            SUB,
+                            INK,
                         );
                         c.text(
-                            "使用临时磁盘缓存，切换片源或退出时清理。",
+                            if on {
+                                "直连会向 BT 节点公开真实出口 IP。其他应用仍按原网络连接。"
+                            } else {
+                                "默认跟随系统网络。请仅播放有权使用的内容，对端可见出口 IP。"
+                            },
                             25.,
                             176.,
                             w - 50.,
@@ -560,7 +710,7 @@ impl App {
                             13.,
                             false,
                             0,
-                            SUB,
+                            if on { 0xffab4a2b } else { SUB },
                         );
                         ui.pill(Action::Cancel, "", "取消", w - 269., 233., 99., 42., false);
                         ui.pill(

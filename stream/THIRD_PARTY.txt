@@ -1,4 +1,4 @@
-Luma Stream 2.0.0 | Third-party notices
+Luma Stream 2.0.1 | Third-party notices
 ========================================
 
 This index includes dependencies resolved for x86_64-pc-windows-msvc,
@@ -7,6 +7,11 @@ are reproduced once and cross-referenced from the component list.
 The complete source for each unmodified dependency is available at
 https://static.crates.io/crates/{name}/{name}-{version}.crate
 with the exact version listed here and the checksum in stream/Cargo.lock.
+
+Luma modifies librqbit-dht 9.1.0 and librqbit-dualstack-sockets 0.7.0
+under Apache-2.0. Changes cover DHT discovery, address filtering, Windows
+socket routing and connection statistics. See PATCHES.md and LICENSE in
+each source directory at https://github.com/wlxj1992/luma-player/tree/v2.0.1/stream/vendor .
 
 The option-ext 0.2.0 library is covered by the Mozilla Public License 2.0.
 Unmodified source: https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate

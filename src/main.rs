@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 //! Luma. Win32's message loop owns the UI and one reusable mpv client.
 mod draw;
+mod magnet;
 mod media;
 mod mpv;
 mod platform;
@@ -13,7 +14,7 @@ use std::{
     mem::zeroed,
     path::Path,
     ptr::{null, null_mut},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
 };
@@ -63,6 +64,8 @@ struct App {
     scan: Option<Listing>,
     folder: bool,
     stream: Option<Stream>,
+    transfer: Option<magnet::Transfer>,
+    direct_choice: bool,
     cleaners: Vec<thread::JoinHandle<()>>,
     network: String,
     pos: f64,
@@ -139,6 +142,8 @@ impl App {
             scan: None,
             folder: false,
             stream: None,
+            transfer: None,
+            direct_choice: false,
             cleaners: vec![],
             network: String::new(),
             pos: 0.,
@@ -209,6 +214,9 @@ impl App {
         self.dirty = true;
     }
     fn status(&self) -> String {
+        if self.transfer_card() {
+            return String::new();
+        }
         if !self.message.is_empty() && Instant::now() < self.until {
             return self.message.clone();
         }
@@ -219,8 +227,12 @@ impl App {
             if self.ended {
                 return "播放结束，按空格重新播放".into();
             }
-            if self.items.is_empty() && self.stream.is_some() {
-                return "正在获取磁力视频列表…  ·  Esc 取消".into();
+            if self
+                .transfer
+                .as_ref()
+                .is_some_and(|t| t.buffering && t.started)
+            {
+                return "正在缓冲视频…".into();
             }
             if !self.ready && self.opened.elapsed().as_millis() > 1000 {
                 return if self.stream.is_some() {
@@ -251,6 +263,7 @@ impl App {
         }
     }
     fn magnet_prompt(&mut self, uri: &str) {
+        self.direct_choice = false;
         self.dialog(Dialog::Magnet);
         unsafe {
             SetWindowTextW(self.edit.hwnd, wide(uri.trim()).as_ptr());
@@ -273,6 +286,8 @@ impl App {
         self.scan = None;
         self.items.clear();
         self.network.clear();
+        self.transfer = None;
+        self.direct_choice = false;
         self.message.clear();
         self.pos = 0.;
         self.duration = 0.;
@@ -281,7 +296,8 @@ impl App {
         if self.mp.is_some() {
             self.error.clear()
         }
-        if let Some(stream) = self.stream.take() {
+        if let Some(mut stream) = self.stream.take() {
+            stream.request_stop();
             self.cleaners.push(thread::spawn(move || drop(stream)))
         }
         if stop {
@@ -341,19 +357,12 @@ impl App {
             }
             return;
         }
-        match Stream::start(uri) {
-            Ok(s) => {
-                self.dialog(Dialog::None);
-                self.clear(true);
-                self.active = true;
-                self.stream = Some(s);
-                self.opened = Instant::now();
-            }
-            Err(e) => {
-                self.dialog(Dialog::None);
-                self.notice(e);
-            }
-        }
+        let selection = self
+            .transfer
+            .as_ref()
+            .filter(|t| t.uri == uri)
+            .and_then(|t| t.selection);
+        self.start_transfer(uri.to_owned(), self.direct_choice, selection);
     }
     fn command(&self, args: &[&str]) {
         if let Some(m) = &self.mp {
@@ -376,6 +385,9 @@ impl App {
             return;
         }
         self.index = index;
+        if let Some(t) = self.transfer.as_mut() {
+            t.reset_video(index);
+        }
         self.focus_item();
         self.click = None;
         self.drag = Action::None;
@@ -407,10 +419,8 @@ impl App {
         }
     }
     fn fail(&mut self, why: &str) {
-        if self.stream.is_some() {
-            self.clear(true);
-            self.notice(why);
-            self.until = Instant::now() + Duration::from_secs(5);
+        if self.transfer.is_some() {
+            self.transfer_error(why);
             return;
         }
         self.ready = false;
@@ -490,50 +500,6 @@ impl App {
         }
         self.wake()
     }
-    fn poll_stream(&mut self) {
-        while let Some(stream) = &self.stream {
-            let event = match stream.updates.try_recv() {
-                Ok(v) => v,
-                Err(TryRecvError::Empty) => break,
-                Err(_) => {
-                    self.clear(true);
-                    self.notice("磁力连接中断，请重试");
-                    break;
-                }
-            };
-            match event["state"].as_str().unwrap_or_default() {
-                "ready" => {
-                    self.items = media::stream_files(&event);
-                    if self.items.is_empty() {
-                        self.clear(true);
-                        self.notice("没有可播放的视频");
-                        break;
-                    }
-                    let max = self.items.iter().map(|i| i.size).max().unwrap_or_default();
-                    let i = self
-                        .items
-                        .iter()
-                        .position(|i| i.size >= max / 2 + max / 20)
-                        .unwrap_or(0);
-                    self.play(i);
-                }
-                "progress" => {
-                    let n = event["peers"].as_u64().unwrap_or(0);
-                    let rate = event["speed"].as_f64().unwrap_or(0.) / 1048576.;
-                    let percent = event["bytes"].as_f64().unwrap_or_default() * 100.
-                        / event["total"].as_f64().unwrap_or_default().max(1.);
-                    self.network=format!("磁力播放     {n} 个节点    ·    {rate:.2} MB/s    ·    已缓存 {percent:.1}%");
-                }
-                "error" => {
-                    self.clear(true);
-                    self.notice(event["message"].as_str().unwrap_or("磁力播放失败"));
-                    self.until = Instant::now() + Duration::from_secs(5);
-                    break;
-                }
-                _ => {}
-            }
-        }
-    }
     fn tick(&mut self) {
         let now = Instant::now();
         if let Some(done) = self.setup.as_mut().and_then(Installer::finished) {
@@ -543,6 +509,9 @@ impl App {
                 self.start_engine();
             } else {
                 self.error = "播放组件下载失败，请检查网络和目录权限后重启".into();
+                if self.stream.is_some() {
+                    self.transfer_error("播放组件下载失败，请检查网络和目录权限后重启。");
+                }
             }
             self.dirty = true;
         }
@@ -559,7 +528,12 @@ impl App {
                         self.play(self.index)
                     }
                 }
-                Err(e) => self.error = e,
+                Err(e) => {
+                    if self.stream.is_some() {
+                        self.transfer_error(&e)
+                    }
+                    self.error = e;
+                }
             }
             self.dirty = true;
         }
@@ -585,6 +559,13 @@ impl App {
         if let Some(mp) = &self.mp {
             for ev in mp.poll() {
                 match ev {
+                    Event::Playing(n) if n == self.id => {
+                        if let Some(t) = self.transfer.as_mut() {
+                            t.started = true;
+                            t.buffering = false;
+                            self.wake();
+                        }
+                    }
                     Event::Loaded(n) if n == self.id => {
                         self.ready = true;
                         self.ended = false;
@@ -630,6 +611,7 @@ impl App {
                 }
             }
             let pinned = self.dialog != Dialog::None
+                || self.transfer_card()
                 || self.queue
                 || self.drag != Action::None
                 || !self.ready;
@@ -705,6 +687,14 @@ impl App {
             Open => self.picker(false),
             Magnet => self.magnet_prompt(""),
             Start => self.open_magnet(),
+            Direct => self.direct_choice = !self.direct_choice,
+            Retry => self.retry_transfer(),
+            Configure => {
+                if let Some(t) = &self.transfer {
+                    let uri = t.uri.clone();
+                    self.magnet_prompt(&uri);
+                }
+            }
             Cancel => self.dialog(Dialog::None),
             Privacy => self.dialog(Dialog::Privacy),
             Help => self.dialog(Dialog::Help),
@@ -750,7 +740,12 @@ impl App {
                     self.wake()
                 }
             }
-            Pick(i) => self.play(i),
+            Pick(i) => {
+                if self.transfer_card() {
+                    self.queue = false;
+                }
+                self.play(i)
+            }
             Tracks => self.tracks(),
             Speed => self.speeds(),
             _ => {}
@@ -866,6 +861,10 @@ impl App {
             }
         }
         match k {
+            VK_ESCAPE if self.transfer_card() && !self.queue => self.clear(true),
+            VK_RETURN if self.transfer.as_ref().is_some_and(|t| t.failed()) => {
+                self.retry_transfer()
+            }
             VK_ESCAPE => {
                 if self.queue {
                     self.queue = false;

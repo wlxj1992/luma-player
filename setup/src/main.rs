@@ -105,7 +105,7 @@ fn download(url: &str) -> io::Result<Vec<u8>> {
             "--max-filesize",
             &ARCHIVE_LEN.to_string(),
             "--user-agent",
-            "Luma-Setup/2.0.0",
+            concat!("Luma-Setup/", env!("CARGO_PKG_VERSION")),
             "--header",
             "Accept: application/octet-stream",
             "--output",

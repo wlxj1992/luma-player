@@ -1,4 +1,4 @@
-Luma 2.0.0 | Third-party notices for Luma.exe
+Luma 2.0.1 | Third-party notices for Luma.exe
 =============================================
 
 This file covers the Windows x86-64 MSVC build of the Luma desktop player.

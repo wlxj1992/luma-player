@@ -104,7 +104,7 @@ async fn local_magnet_to_http() -> Result<()> {
     let mut opts = options(cache.path());
     opts.initial_peers = Some(vec![server.listen_addr().context("listen")?]);
     let uri = format!("magnet:?xt=urn:btih:{:?}", torrent.info_hash());
-    let parsed = Link::parse(&uri).unwrap().resolve().await;
+    let parsed = Link::parse(&uri).unwrap().resolve(false).await;
     let fetching = timeout(Duration::from_secs(12), add(&client, parsed, opts))
         .await
         .context("metadata")??;

@@ -182,7 +182,7 @@ pub struct Stream {
     dir: PathBuf,
 }
 impl Stream {
-    pub fn start(uri: &str) -> Result<Self, &'static str> {
+    pub fn start(uri: &str, direct: bool) -> Result<Self, &'static str> {
         if uri.len() > 65536
             || uri.contains(['\r', '\n', '\0'])
             || !uri.to_ascii_lowercase().starts_with("magnet:?")
@@ -212,7 +212,11 @@ impl Stream {
             let _ = fs::remove_dir(&dir);
             return Err(error);
         }
-        let mut child = Command::new(path)
+        let mut command = Command::new(path);
+        if direct {
+            command.arg("--direct");
+        }
+        let mut child = command
             .creation_flags(0x08000000)
             .current_dir(&cache)
             .stdin(Stdio::piped())
