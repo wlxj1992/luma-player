@@ -225,7 +225,7 @@ impl App {
             match idx as i32 {
                 0 if connecting => {
                     c.background(w, h, 0.28);
-                    c.icon("play", 24., 17., 22., BLUE);
+                    c.logo(21., 13., 28.);
                     c.text("Luma", 54., 7., 120., 40., 19., true, 0, INK);
                     ui.frame(w, self.full || self.zoom, true);
                 }
@@ -233,9 +233,7 @@ impl App {
                     c.background(w, h, (self.born.elapsed().as_secs_f32() / 19.).fract());
                     let x = (w * 0.105).max(46.);
                     let y = (h * 0.51 - 116.).max(52.);
-                    c.rect(x, y + 7., 68., 68., 19., 0xff057e9e);
-                    c.rect(x + 1., y + 8., 66., 39., 18., 0x1affffff);
-                    c.icon("play", x + 15., y + 20., 42., 0xffffffff);
+                    c.logo(x - 6., y + 1., 80.);
                     c.text("Luma", x + 86., y - 5., 245., 88., 56., true, 0, INK);
                     ui.pill(
                         Action::Open,

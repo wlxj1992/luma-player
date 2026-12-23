@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "luma-player"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "libloading",
  "serde_json",

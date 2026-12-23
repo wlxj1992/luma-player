@@ -1,4 +1,4 @@
-Luma 2.0.1  ·  Windows x64
+Luma 2.0.2  ·  Windows x64
 
 解压整个 Luma 文件夹到有写入权限的位置，双击 Luma.exe。
 首次启动如缺少播放引擎，选择“是”下载约 31 MiB 的 mpv 组件。

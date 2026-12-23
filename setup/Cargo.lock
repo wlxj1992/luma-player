@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "luma-setup"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "sevenz-rust2",
  "windows-sys",

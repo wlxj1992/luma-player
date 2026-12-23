@@ -7,15 +7,25 @@ use std::{
     rc::{Rc, Weak},
 };
 use windows::{
-    core::{w, Result as WinResult},
+    core::{w, Result as WinResult, PCWSTR},
     Foundation::Numerics::Matrix3x2,
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{HINSTANCE, HWND, RECT},
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
+            Imaging::{
+                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+                WICConvertBitmapSource,
+            },
         },
-        UI::WindowsAndMessaging::GetClientRect,
+        System::{
+            Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+            LibraryLoader::GetModuleHandleW,
+        },
+        UI::WindowsAndMessaging::{
+            DestroyIcon, GetClientRect, LoadImageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
+        },
     },
 };
 
@@ -229,6 +239,28 @@ impl Resources {
     }
 }
 
+// Read the same icon group that Windows uses for the executable. A private
+// HICON avoids LR_SHARED returning a cached, smaller window-class icon.
+fn logo_source(pixels: i32) -> WinResult<windows::Win32::Graphics::Imaging::IWICBitmapSource> {
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let module = GetModuleHandleW(None)?;
+        let handle = LoadImageW(
+            HINSTANCE(module.0),
+            PCWSTR(1 as *const u16),
+            IMAGE_ICON,
+            pixels,
+            pixels,
+            LR_DEFAULTCOLOR,
+        )?;
+        let icon = HICON(handle.0);
+        let bitmap = factory.CreateBitmapFromHICON(icon);
+        let _ = DestroyIcon(icon);
+        WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &bitmap?)
+    }
+}
+
 pub struct Canvas {
     resources: Rc<Resources>,
     target: ID2D1HwndRenderTarget,
@@ -237,6 +269,7 @@ pub struct Canvas {
     dpi: f32,
     valid: bool,
     background: OnceCell<breeze::Breeze>,
+    logos: [OnceCell<Option<ID2D1Bitmap>>; 2],
 }
 
 impl Canvas {
@@ -283,6 +316,7 @@ impl Canvas {
             dpi: 96.,
             valid: true,
             background: OnceCell::new(),
+            logos: Default::default(),
         })
     }
 
@@ -408,6 +442,29 @@ impl Canvas {
         }
     }
 
+    pub fn logo(&self, x: f32, y: f32, size: f32) {
+        // Lazy creation keeps local video startup free of logo decoding.
+        // Bitmap lifetimes are tied to this render target, like the brushes.
+        let large = size > 48.;
+        let texture = self.logos[large as usize].get_or_init(|| {
+            let source = logo_source(if large { 128 } else { 48 }).ok()?;
+            unsafe { self.target.CreateBitmapFromWicBitmap(&source, None).ok() }
+        });
+        if let Some(bitmap) = texture {
+            unsafe {
+                self.target.DrawBitmap(
+                    bitmap,
+                    Some(&bounds(x, y, size, size)),
+                    1.,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        } else {
+            self.icon("play", x, y, size, 0xff047a8d);
+        }
+    }
+
     pub fn background(&self, w: f32, h: f32, phase: f32) {
         self.clear(0xfff4f9fc);
         if w <= 0. || h <= 0. {
@@ -435,6 +492,33 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_logo_has_transparent_edges_and_play_cutout() -> WinResult<()> {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        let result = (|| -> WinResult<()> {
+            for size in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
+                let bitmap = logo_source(size)?;
+                let (mut w, mut h) = (0, 0);
+                unsafe { bitmap.GetSize(&mut w, &mut h)? };
+                assert_eq!((w, h), (size as u32, size as u32));
+                let mut data = vec![0; (4 * w * h) as usize];
+                unsafe { bitmap.CopyPixels(std::ptr::null(), 4 * w, &mut data)? };
+                let alpha = |x: u32, y: u32| data[((y * w + x) * 4 + 3) as usize];
+                assert!(
+                    alpha(0, 0) < 8 && alpha(w / 2, h / 2) < 40,
+                    "alpha at {size}px"
+                );
+                assert!(alpha(w / 5, h / 2) > 200, "ribbon at {size}px");
+            }
+            Ok(())
+        })();
+        unsafe { CoUninitialize() };
+        result
+    }
 
     #[test]
     fn lucide_paths_fit_their_viewport() -> WinResult<()> {

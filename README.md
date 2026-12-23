@@ -1,14 +1,14 @@
-# Luma
+# <img src="assets/luma.png" width="40" height="40" align="center" alt=""> Luma
 
 轻量的 Windows x64 视频播放器。用 Rust 编写，采用 Win32、Direct2D 和 DirectWrite 绘制界面，视频由 libmpv 播放。移动鼠标即可调出控制栏。
 
 [下载 Windows 版](https://github.com/wlxj1992/luma-player/releases/latest) · [首次启动与离线安装](setup/README.md) · [磁力播放说明](stream/README.md)
 
-![Luma 主界面，左侧提供打开视频和磁力链接两个入口，右侧是浅蓝色动态背景](assets/home.png)
+![Luma 主界面，左侧提供打开视频和磁力链接两个入口，右侧是浅蓝色动态背景](assets/home.jpg)
 
 ## 开始播放
 
-1. 在 Releases 下载 `Luma-2.0.1-windows-x64.zip`，解压整个文件夹到可写位置。可用 PowerShell 的 `Get-FileHash` 对照同一页面的 `SHA256SUMS.txt`。当前版本未做 Windows 代码签名。
+1. 在 Releases 下载 `Luma-2.0.2-windows-x64.zip`，解压整个文件夹到可写位置。可用 PowerShell 的 `Get-FileHash` 对照同一页面的 `SHA256SUMS.txt`。当前版本未做 Windows 代码签名。
 2. 双击 `Luma.exe`。首次启动若缺少播放引擎，确认后会从 GitHub 下载约 31 MiB 的固定版本压缩包，分别校验压缩包和解出的 DLL。也可按[离线说明](setup/README.md)提前放入压缩包。
 3. 拖入视频或目录，或按 `Ctrl + O` 选片。要从文件管理器直接启动 Luma，可右击某类视频，在“打开方式”里选中 `Luma.exe` 并设为该类型的默认程序。
 
@@ -80,6 +80,6 @@ pwsh -File ./scripts/package.ps1
 
 ## 许可与致谢
 
-Luma 自有代码使用 [MIT 许可](LICENSE)。界面使用 [Lucide](https://lucide.dev/) 图标，应用图标基于 Play 图形改绘，详见[图标许可](icons/LICENSE)。
+Luma 自有代码使用 [MIT 许可](LICENSE)。[应用图标](assets/luma.ico)包含 16 至 256 像素的九档尺寸，已嵌入主程序。播放控制和菜单使用 [Lucide](https://lucide.dev/) 图标，详见[图标许可](icons/LICENSE)。
 
 [Rust 主程序](THIRD_PARTY.txt)、[首次安装工具](setup/THIRD_PARTY.txt)和[磁力组件](stream/THIRD_PARTY.txt)分别列出依赖许可。[mpv](https://mpv.io/installation/) 播放引擎由用户单独获取，适用上游许可，构建版本及源代码链接见[引擎说明](setup/README.md)。

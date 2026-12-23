@@ -1,4 +1,4 @@
-Luma decoder setup 2.0.1
+Luma decoder setup 2.0.2
 ========================
 
 Luma setup is an MIT-licensed Rust program. Refer to the repository's LICENSE.
